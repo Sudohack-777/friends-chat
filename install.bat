@@ -12,15 +12,18 @@ if errorlevel 1 (
 )
 set "SERVER_URL=%~1"
 set "BASE_URL=%~2"
-set "REPO_BASE=https://raw.githubusercontent.com/Sudohack-777/friends-chat/main"
-if "%BASE_URL%"=="" set "BASE_URL=%REPO_BASE%"
+set "REPO_API=https://api.github.com/repos/Sudohack-777/friends-chat/contents"
 set "APP_DIR=%USERPROFILE%\.friends-chat"
 if not exist "%APP_DIR%" mkdir "%APP_DIR%"
 
 if exist "%~dp0client.py" (
   copy /Y "%~dp0client.py" "%APP_DIR%\client.py" >nul
 ) else (
-  curl.exe -fsSL "%BASE_URL%/client.py" -o "%APP_DIR%\client.py"
+  if not "%BASE_URL%"=="" (
+    curl.exe -fsSL "%BASE_URL%/client.py" -o "%APP_DIR%\client.py"
+  ) else (
+    curl.exe -fsSL -H "Accept: application/vnd.github.raw+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: FriendsChat/1.0" -H "Cache-Control: no-cache" "%REPO_API%/client.py?ref=main" -o "%APP_DIR%\client.py"
+  )
   if errorlevel 1 exit /b 1
 )
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 SERVER_URL="${1:-}"
 BASE_URL="${2:-${MESSENGER_BASE_URL:-}}"
-REPO_BASE="https://raw.githubusercontent.com/Sudohack-777/friends-chat/main"
+REPO_API="https://api.github.com/repos/Sudohack-777/friends-chat/contents"
 APP_DIR="${HOME}/.friends-chat"
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$APP_DIR"
@@ -17,11 +17,20 @@ if [ -n "$BASE_URL" ]; then
 elif [ -f "$SOURCE_DIR/client.py" ]; then
   cp "$SOURCE_DIR/client.py" "$APP_DIR/client.py"
 else
-  BASE_URL="$REPO_BASE"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL "$BASE_URL/client.py" -o "$APP_DIR/client.py"
+    curl -fsSL \
+      -H 'Accept: application/vnd.github.raw+json' \
+      -H 'X-GitHub-Api-Version: 2022-11-28' \
+      -H 'User-Agent: FriendsChat/1.0' \
+      -H 'Cache-Control: no-cache' \
+      "$REPO_API/client.py?ref=main" -o "$APP_DIR/client.py"
   else
-    wget -q "$BASE_URL/client.py" -O "$APP_DIR/client.py"
+    wget -q \
+      --header='Accept: application/vnd.github.raw+json' \
+      --header='X-GitHub-Api-Version: 2022-11-28' \
+      --header='User-Agent: FriendsChat/1.0' \
+      --header='Cache-Control: no-cache' \
+      "$REPO_API/client.py?ref=main" -O "$APP_DIR/client.py"
   fi
 fi
 
