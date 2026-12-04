@@ -9,7 +9,9 @@ from urllib.request import Request, urlopen
 
 import websockets
 from rich import box
-from rich.console import Console
+from rich.align import Align
+from rich.console import Console, Group
+from rich.live import Live
 from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.text import Text
@@ -22,6 +24,18 @@ from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, St
 console = Console()
 CONFIG_PATH = Path.home() / ".friends-chat" / "config.json"
 SERVER_URL_SOURCE = "https://api.github.com/repos/Sudohack-777/friends-chat/contents/server_url.txt?ref=main"
+NEON_GREEN = "#39ff14"
+MATRIX_GREEN = "#00ff9c"
+INK_BLACK = "#020602"
+
+WELCOME_FONT = {
+    "W": ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
+    "E": ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
+    "L": ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
+    "C": ("01111", "10000", "10000", "10000", "10000", "10000", "01111"),
+    "O": ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
+    "M": ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
+}
 
 
 def normalize_server(value):
@@ -41,6 +55,55 @@ def read_config():
 def save_config(config):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def welcome_panel(frame, nick, caption):
+    message = "WELCOME"
+    width = len(message) * 5 + len(message) - 1
+    canvas = [[" " for _ in range(width)] for _ in range(16)]
+    for letter_index, letter in enumerate(message):
+        if frame is None:
+            top = 4
+        else:
+            fall = frame - letter_index * 2
+            if fall < 0:
+                continue
+            top = min(8, fall // 2)
+        left = letter_index * 6
+        for row_index, glyph_row in enumerate(WELCOME_FONT[letter]):
+            for column_index, pixel in enumerate(glyph_row):
+                if pixel == "1":
+                    canvas[top + row_index][left + column_index] = "█"
+
+    art = Text("\n".join("".join(row).rstrip() for row in canvas), style=NEON_GREEN)
+    status = Text(caption, style=f"bold {MATRIX_GREEN}")
+    user = Text(f"USER  {nick}", style="dim green")
+    body = Group(Align.center(art), Align.center(status), Align.center(user))
+    return Panel(
+        body,
+        title="FRIENDS CHAT // ACCESS GRANTED",
+        border_style=NEON_GREEN,
+        box=box.DOUBLE,
+        padding=(1, 2),
+        style=f"on {INK_BLACK}",
+        expand=True,
+    )
+
+
+async def welcome_animation(nick):
+    with Live(
+        welcome_panel(None, nick, "АККАУНТ СОЗДАН"),
+        console=console,
+        screen=True,
+        transient=True,
+        refresh_per_second=24,
+    ) as live:
+        await asyncio.sleep(0.65)
+        for frame in range(29):
+            live.update(welcome_panel(frame, nick, "ЗАПУСКАЮ МЕССЕНДЖЕР..."), refresh=True)
+            await asyncio.sleep(0.055)
+        live.update(welcome_panel(28, nick, "ДОБРО ПОЖАЛОВАТЬ"), refresh=True)
+        await asyncio.sleep(0.45)
 
 
 def fetch_server_url():
@@ -74,17 +137,20 @@ class NetworkEvent(Message):
 class MessengerApp(App):
     TITLE = "Friends Chat"
     CSS = """
-    Screen { background: #0c1222; color: #e5e7eb; }
-    Header { background: #111a2e; color: #7dd3fc; }
-    Footer { background: #111a2e; }
+    Screen { background: #020602; color: #d7ffd9; }
+    Header { background: #07120a; color: #39ff14; }
+    Footer { background: #07120a; color: #a4e7ac; }
     #layout { height: 1fr; }
-    #sidebar { width: 30%; min-width: 22; border: round #334155; padding: 0 1; background: #10182b; }
-    #side-title { height: 3; color: #7dd3fc; text-style: bold; content-align: left middle; }
-    #contacts { height: 1fr; border: none; background: #10182b; }
-    #main { width: 1fr; border: round #334155; background: #0c1222; }
-    #chat-title { height: 3; padding: 0 1; color: #a5b4fc; text-style: bold; border-bottom: solid #334155; content-align: left middle; }
-    #history { height: 1fr; padding: 1; }
-    #composer { dock: bottom; height: 3; border: tall #334155; background: #111a2e; }
+    #sidebar { width: 30%; min-width: 22; border: round #176b2b; padding: 0 1; background: #030a04; }
+    #side-title { height: 3; color: #39ff14; text-style: bold; content-align: left middle; }
+    #contacts { height: 1fr; border: none; background: #030a04; color: #b7f7bd; }
+    ListItem { background: #030a04; color: #b7f7bd; }
+    #contacts > ListItem.-highlight { background: #12301a; color: #39ff14; text-style: bold; }
+    #main { width: 1fr; border: round #176b2b; background: #020602; }
+    #chat-title { height: 3; padding: 0 1; color: #73ff7f; text-style: bold; border-bottom: solid #176b2b; content-align: left middle; }
+    #history { height: 1fr; padding: 1; background: #020602; }
+    #composer { dock: bottom; height: 3; border: tall #176b2b; background: #07120a; color: #d7ffd9; }
+    Input:focus { border: tall #39ff14; }
     .bubble { margin-bottom: 1; height: auto; }
     """
     BINDINGS = [("ctrl+c", "quit", "Выход"), ("ctrl+r", "refresh", "Обновить")]
@@ -162,7 +228,7 @@ class MessengerApp(App):
         await history.remove_children()
         messages = result.get("messages", [])
         if not messages:
-            await history.mount(Static(Panel("История пока пуста. Напиши первое сообщение ✨", border_style="dim", box=box.ROUNDED)))
+            await history.mount(Static(Panel("История пока пуста. Напиши первое сообщение.", border_style="#176b2b", box=box.ROUNDED, style="green on #020602")))
         for item in messages:
             await history.mount(self.message_card(item))
         history.scroll_end(animate=False)
@@ -177,14 +243,14 @@ class MessengerApp(App):
         except ValueError:
             pass
         text = Text()
-        text.append(f"{item.get('sender_nick') or item['sender']}  ·  {stamp}\n", style="bold cyan" if mine else "bold magenta")
-        text.append(item["body"], style="white")
-        return Static(Panel(text, border_style="cyan" if mine else "magenta", box=box.ROUNDED, padding=(0, 1)), classes="bubble")
+        text.append(f"{item.get('sender_nick') or item['sender']}  ·  {stamp}\n", style="bold #39ff14" if mine else "bold #00ff9c")
+        text.append(item["body"], style="#d7ffd9")
+        return Static(Panel(text, border_style="#39ff14" if mine else "#176b2b", box=box.ROUNDED, padding=(0, 1), style="on #030803"), classes="bubble")
 
     async def show_info(self, message):
         history = self.query_one("#history", VerticalScroll)
         await history.remove_children()
-        await history.mount(Static(Panel(message, border_style="blue", box=box.ROUNDED)))
+        await history.mount(Static(Panel(message, border_style="#39ff14", box=box.ROUNDED, style="green on #020602")))
 
     async def handle_command(self, raw):
         parts = raw.split(maxsplit=1)
@@ -280,9 +346,9 @@ class MessengerApp(App):
 
 async def connect_and_auth(server_url):
     while True:
-        mode = Prompt.ask("[cyan]1[/] Войти   [cyan]2[/] Регистрация   [dim]q[/] Выход", default="1").strip().lower()
+        mode = Prompt.ask("[bold #39ff14]1[/] Войти   [bold #39ff14]2[/] Регистрация   [dim green]q[/] Выход", default="1").strip().lower()
         if mode == "q":
-            return None, None
+            return None, None, False
         if mode not in ("1", "2"):
             continue
         username = Prompt.ask("Логин").strip()
@@ -297,7 +363,7 @@ async def connect_and_auth(server_url):
             console.print(f"[bold red]Не удалось войти:[/] {response.get('error')}")
             await websocket.close()
             continue
-        return websocket, response["data"]["profile"]
+        return websocket, response["data"]["profile"], mode == "2"
 
 
 async def main():
@@ -306,7 +372,7 @@ async def main():
     args = parser.parse_args()
     config = read_config()
     default = args.server or os.getenv("MESSENGER_SERVER") or fetch_server_url() or config.get("server", "")
-    console.print(Panel("[bold cyan]FRIENDS CHAT[/]\n[dim]терминальный мессенджер[/]", border_style="cyan", box=box.DOUBLE))
+    console.print(Panel("[bold #39ff14]FRIENDS CHAT[/]\n[dim green]терминальный мессенджер[/]", border_style=NEON_GREEN, box=box.DOUBLE, style="green on #020602"))
     if default:
         address = default
         console.print(f"[dim]Сервер: {address}[/]")
@@ -316,8 +382,10 @@ async def main():
     config["server"] = server_url
     save_config(config)
     try:
-        websocket, profile = await connect_and_auth(server_url)
+        websocket, profile, registered_now = await connect_and_auth(server_url)
         if websocket is not None:
+            if registered_now:
+                await welcome_animation(profile["nick"])
             await MessengerApp(websocket, profile, server_url).run_async()
     except (OSError, websockets.WebSocketException) as exc:
         console.print(f"[bold red]Не удалось подключиться к {server_url}[/]\n{exc}")
