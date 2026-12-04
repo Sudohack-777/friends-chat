@@ -88,7 +88,7 @@ curl -fsSL -H 'Accept: application/vnd.github.raw+json' -H 'X-GitHub-Api-Version
 Windows PowerShell:
 
 ```powershell
-$api = "https://api.github.com/repos/Sudohack-777/friends-chat/contents"; $headers = @{ Accept = "application/vnd.github.raw+json"; "X-GitHub-Api-Version" = "2022-11-28"; "User-Agent" = "FriendsChat/1.0"; "Cache-Control" = "no-cache" }; Invoke-WebRequest -Uri "$api/install.bat?ref=main" -Headers $headers -OutFile "$env:TEMP\friends-install.bat"; & "$env:TEMP\friends-install.bat"
+$api = "https://api.github.com/repos/Sudohack-777/friends-chat/contents"; curl.exe -fsSL -H "Accept: application/vnd.github.raw+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: FriendsChat/1.0" -H "Cache-Control: no-cache" "$api/install.bat?ref=main" -o "$env:TEMP\friends-install.bat"; & "$env:TEMP\friends-install.bat"
 ```
 
 GitHub хранит и раздаёт файлы клиента, а также текущий адрес сервера. Сам сервер и Cloudflare Tunnel должны оставаться запущенными на телефоне.
