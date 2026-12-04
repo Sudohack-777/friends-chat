@@ -59,7 +59,17 @@ bash install-termux-server.sh
 
 ```sh
 cd ~/friends-chat
-git pull
+```
+
+Если папка была скачана без Git и `git pull` пишет `not a git repository`, обнови файл сервера напрямую:
+
+```sh
+.venv/bin/python -c "import urllib.request; urllib.request.urlretrieve('https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/server.py', 'server.py')"
+```
+
+Затем сбрось пароль:
+
+```sh
 .venv/bin/python server.py --reset-password USERNAME
 ```
 
@@ -77,13 +87,23 @@ git pull
 
 ## Запуск туннеля на телефоне
 
-Пока сервер работает, открой вторую сессию Termux и запусти:
+Оставь окно Termux с сервером открытым. Во второй сессии запусти готовый скрипт:
 
 ```sh
-cloudflared tunnel --url http://127.0.0.1:8765
+bash ~/friends-chat/start-tunnel.sh
 ```
 
-В выводе появится адрес `https://....trycloudflare.com`. Файл `server_url.txt` уже содержит адрес, который использует клиент. Если в Termux появился другой адрес, открой `server_url.txt` в GitHub и замени строку на новый адрес с `wss://` в начале. Например, `https://example.trycloudflare.com` становится `wss://example.trycloudflare.com`.
+Скрипт проверит, что сервер доступен на порту `8765`, и направит туннель на правильный порт. В выводе появится адрес `https://....trycloudflare.com`.
+
+Клиенты получают публичную ссылку из отдельного файла [`server_url.txt`](https://github.com/Sudohack-777/friends-chat/blob/main/server_url.txt). Если Cloudflare выдал новое имя, открой [этот файл для редактирования](https://github.com/Sudohack-777/friends-chat/edit/main/server_url.txt) на GitHub, замени только строку `wss://...` на новое имя, начиная с `wss://`, и нажми **Commit changes**. Например, адрес `https://example.trycloudflare.com` записывается как `wss://example.trycloudflare.com`. При следующем запуске клиенты подхватят его автоматически.
+
+Если папка `~/friends-chat` у тебя не является Git-репозиторием, скачай только скрипт туннеля так:
+
+```sh
+cd ~/friends-chat
+.venv/bin/python -c "import urllib.request; urllib.request.urlretrieve('https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/start-tunnel.sh', 'start-tunnel.sh')"
+bash start-tunnel.sh
+```
 
 Quick Tunnel временный и может выдать другое имя после перезапуска. Если имя изменилось, обнови одну строку в `server_url.txt`. Клиенты проверяют этот файл при каждом запуске, поэтому друзьям не нужно переустанавливать мессенджер или менять команду. Без собственного домена нельзя закрепить само имя `trycloudflare.com` навсегда.
 
@@ -107,7 +127,7 @@ GitHub хранит и раздаёт файлы клиента, а также �
 
 ### Повторный запуск и обновление сервера
 
-Оставь окно Termux с сервером и отдельное окно с Cloudflare Tunnel открытыми. Если нужно обновить сервер, останови его в первом окне клавишами Ctrl+C, затем выполни:
+Оставь окно Termux с сервером и отдельное окно с Cloudflare Tunnel открытыми. Если проект был клонирован через Git и нужно обновить сервер, останови его в первом окне клавишами Ctrl+C, затем выполни:
 
 ```sh
 cd ~/friends-chat
@@ -115,7 +135,15 @@ git pull
 bash install-termux-server.sh
 ```
 
-Не останавливай окно туннеля при этом: оно продолжит использовать тот же адрес. Если перезапустить сам Quick Tunnel, Cloudflare может выдать новое имя; обнови тогда `server_url.txt` в GitHub. Клиент проверяет файл при каждом запуске, переустанавливать его друзьям не нужно.
+Если `git pull` сообщает `not a git repository`, обнови `server.py` напрямую, затем запусти тот же установочный скрипт:
+
+```sh
+cd ~/friends-chat
+.venv/bin/python -c "import urllib.request; urllib.request.urlretrieve('https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/server.py', 'server.py')"
+bash install-termux-server.sh
+```
+
+Не останавливай окно туннеля при этом: оно продолжит использовать тот же адрес. Если перезапустишь Quick Tunnel, запусти его командой `bash ~/friends-chat/start-tunnel.sh` и проверь, нужно ли заменить адрес в `server_url.txt` на GitHub. Клиент проверяет файл при каждом запуске, переустанавливать его друзьям не нужно.
 
 Чтобы снова открыть клиент после установки, на Termux/Linux выполни:
 
