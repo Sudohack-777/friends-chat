@@ -12,22 +12,24 @@ if errorlevel 1 (
 )
 set "SERVER_URL=%~1"
 set "BASE_URL=%~2"
+set "REPO_BASE=https://raw.githubusercontent.com/Sudohack-777/friends-chat/main"
+if "%BASE_URL%"=="" set "BASE_URL=%REPO_BASE%"
 set "APP_DIR=%USERPROFILE%\.friends-chat"
 if not exist "%APP_DIR%" mkdir "%APP_DIR%"
 
 if exist "%~dp0client.py" (
   copy /Y "%~dp0client.py" "%APP_DIR%\client.py" >nul
-) else if not "%BASE_URL%"=="" (
+) else (
   curl.exe -fsSL "%BASE_URL%/client.py" -o "%APP_DIR%\client.py"
   if errorlevel 1 exit /b 1
-) else (
-  echo client.py not found. Run install.bat from the project folder or pass a client base URL.
-  exit /b 1
 )
 
 if not exist "%APP_DIR%\.venv\Scripts\python.exe" py -3 -m venv "%APP_DIR%\.venv"
 if errorlevel 1 exit /b 1
 "%APP_DIR%\.venv\Scripts\python.exe" -m pip install "websockets>=12,<16" "textual>=0.60,<2" "rich>=13,<15" "bcrypt>=4,<6"
 if errorlevel 1 exit /b 1
-if "%SERVER_URL%"=="" set /p SERVER_URL=Server URL (ws://IP:8765 or wss://domain):
-"%APP_DIR%\.venv\Scripts\python.exe" "%APP_DIR%\client.py" --server "%SERVER_URL%"
+if not "%SERVER_URL%"=="" (
+  "%APP_DIR%\.venv\Scripts\python.exe" "%APP_DIR%\client.py" --server "%SERVER_URL%"
+) else (
+  "%APP_DIR%\.venv\Scripts\python.exe" "%APP_DIR%\client.py"
+)

@@ -3,18 +3,21 @@ set -euo pipefail
 
 SERVER_URL="${1:-}"
 BASE_URL="${2:-${MESSENGER_BASE_URL:-}}"
+REPO_BASE="https://raw.githubusercontent.com/Sudohack-777/friends-chat/main"
 APP_DIR="${HOME}/.friends-chat"
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$APP_DIR"
 
-if [ -z "$BASE_URL" ]; then
-  SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  if [ -f "$SOURCE_DIR/client.py" ]; then
-    cp "$SOURCE_DIR/client.py" "$APP_DIR/client.py"
+if [ -n "$BASE_URL" ]; then
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$BASE_URL/client.py" -o "$APP_DIR/client.py"
   else
-    echo "client.py not found. Use: bash install.sh SERVER_URL BASE_URL" >&2
-    exit 1
+    wget -q "$BASE_URL/client.py" -O "$APP_DIR/client.py"
   fi
+elif [ -f "$SOURCE_DIR/client.py" ]; then
+  cp "$SOURCE_DIR/client.py" "$APP_DIR/client.py"
 else
+  BASE_URL="$REPO_BASE"
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL "$BASE_URL/client.py" -o "$APP_DIR/client.py"
   else
@@ -36,7 +39,7 @@ else
   "$APP_DIR/.venv/bin/python" -m pip install 'websockets>=12,<16' 'textual>=0.60,<2' 'rich>=13,<15' 'bcrypt>=4,<6'
 fi
 
-if [ -z "$SERVER_URL" ]; then
-  read -r -p "Server URL (ws://IP:8765 or wss://domain): " SERVER_URL </dev/tty
+if [ -n "$SERVER_URL" ]; then
+  exec "$APP_DIR/.venv/bin/python" "$APP_DIR/client.py" --server "$SERVER_URL"
 fi
-exec "$APP_DIR/.venv/bin/python" "$APP_DIR/client.py" --server "$SERVER_URL"
+exec "$APP_DIR/.venv/bin/python" "$APP_DIR/client.py"

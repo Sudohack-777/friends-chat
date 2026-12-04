@@ -6,7 +6,4 @@ if [ ! -x .venv/bin/python ]; then
   python -m venv --system-site-packages .venv
 fi
 .venv/bin/python -m pip install 'websockets>=12,<16' 'rich>=13,<15'
-mkdir -p public
-cp client.py install.sh install.bat public/
-echo "Client files staged in $PWD/public (database and key stay private)."
-exec .venv/bin/python server.py --host 0.0.0.0 --port 8765
+exec .venv/bin/python server.py --host 127.0.0.1 --port 8765

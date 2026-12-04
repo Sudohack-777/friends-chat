@@ -4,6 +4,8 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 import websockets
 from rich import box
@@ -19,6 +21,7 @@ from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, St
 
 console = Console()
 CONFIG_PATH = Path.home() / ".friends-chat" / "config.json"
+SERVER_URL_SOURCE = "https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/server_url.txt"
 
 
 def normalize_server(value):
@@ -38,6 +41,23 @@ def read_config():
 def save_config(config):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def fetch_server_url():
+    request = Request(
+        f"{SERVER_URL_SOURCE}?_={int(datetime.now().timestamp())}",
+        headers={"Cache-Control": "no-cache", "User-Agent": "FriendsChat/1.0"},
+    )
+    try:
+        with urlopen(request, timeout=3) as response:
+            lines = response.read(2048).decode("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError, URLError):
+        return ""
+    for line in lines:
+        value = line.strip()
+        if value.startswith(("ws://", "wss://")):
+            return value
+    return ""
 
 
 class NetworkEvent(Message):
@@ -280,9 +300,13 @@ async def main():
     parser.add_argument("--server", help="Адрес сервера, например ws://192.168.1.20:8765")
     args = parser.parse_args()
     config = read_config()
-    default = args.server or os.getenv("MESSENGER_SERVER") or config.get("server", "")
+    default = args.server or os.getenv("MESSENGER_SERVER") or fetch_server_url() or config.get("server", "")
     console.print(Panel("[bold cyan]FRIENDS CHAT[/]\n[dim]терминальный мессенджер[/]", border_style="cyan", box=box.DOUBLE))
-    address = Prompt.ask("Адрес сервера (ws://IP:8765 или wss://домен)", default=default or "ws://127.0.0.1:8765")
+    if default:
+        address = default
+        console.print(f"[dim]Сервер: {address}[/]")
+    else:
+        address = Prompt.ask("Адрес сервера (ws://IP:8765 или wss://домен)", default="ws://127.0.0.1:8765")
     server_url = normalize_server(address)
     config["server"] = server_url
     save_config(config)

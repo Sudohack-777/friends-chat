@@ -1,0 +1,2 @@
+# Put the current public WebSocket address on a line below, for example:
+# wss://example.trycloudflare.com

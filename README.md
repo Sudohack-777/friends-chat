@@ -11,7 +11,7 @@
 - Личные сообщения в реальном времени и история последних 100 сообщений каждого диалога.
 - Онлайн-статус, время последнего выхода в базе, список контактов слева.
 - Клавиатурная навигация: Tab переключает область, стрелки выбирают контакт, Enter открывает диалог, Ctrl+C закрывает.
-- Адрес сервера сохраняется в `~/.friends-chat/config.json`; его можно заменить при старте или через `--server`.
+- Клиент берёт актуальный адрес сервера из `server_url.txt` в GitHub при запуске и сохраняет его локально. Его также можно заменить параметром `--server`.
 
 ## Запуск сервера на Windows / Linux / macOS
 
@@ -47,7 +47,7 @@ cd ~/friends-chat
 bash install-termux-server.sh
 ```
 
-Скрипт установит Python и библиотеки, затем откроет WebSocket на `0.0.0.0:8765`. Не закрывай Termux, пока сервер нужен: Android может остановить приложение в фоне.
+Скрипт установит Python и библиотеки, затем запустит WebSocket только на телефоне (`127.0.0.1:8765`), доступном через туннель. Не закрывай Termux, пока сервер нужен: Android может остановить приложение в фоне.
 
 ## Подключить друзей
 
@@ -65,7 +65,7 @@ bash install.sh ws://192.168.1.34:8765
 
 Замени пример на IP телефона. При первом запуске клиент попросит войти или зарегистрироваться. В Windows разрешай доступ через брандмауэр только для частной сети.
 
-### Подключение сервера к интернету
+### Запуск туннеля на телефоне
 
 Пока сервер работает, открой вторую сессию Termux и запусти:
 
@@ -73,29 +73,29 @@ bash install.sh ws://192.168.1.34:8765
 cloudflared tunnel --url http://127.0.0.1:8765
 ```
 
-В выводе появится адрес `https://....trycloudflare.com`. Для подключения используй его с `wss://` в начале. Например, `https://example.trycloudflare.com` становится `wss://example.trycloudflare.com`. Quick Tunnel может выдать новый адрес после перезапуска.
+В выводе появится адрес `https://....trycloudflare.com`. При первом запуске открой в GitHub файл `server_url.txt` и замени его содержимое на адрес с `wss://` в начале. Например, `https://example.trycloudflare.com` становится `wss://example.trycloudflare.com`.
+
+Quick Tunnel временный и может выдать другое имя после перезапуска. Если имя изменилось, обнови одну строку в `server_url.txt`. Клиенты проверяют этот файл при каждом запуске, поэтому друзьям не нужно переустанавливать мессенджер или менять команду. Без собственного домена нельзя закрепить само имя `trycloudflare.com` навсегда.
 
 ### Установка клиента с GitHub
-
-Замени `YOUR-TUNNEL` на имя сервера Cloudflare, например `my-name.trycloudflare.com`.
 
 Linux/macOS/Termux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/install.sh | bash -s -- wss://YOUR-TUNNEL https://raw.githubusercontent.com/Sudohack-777/friends-chat/main
+curl -fsSL https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/install.sh | bash
 ```
 
 Windows PowerShell:
 
 ```powershell
-$base = "https://raw.githubusercontent.com/Sudohack-777/friends-chat/main"; Invoke-WebRequest "$base/install.bat" -OutFile "$env:TEMP\friends-install.bat"; & "$env:TEMP\friends-install.bat" "wss://YOUR-TUNNEL" $base
+$base = "https://raw.githubusercontent.com/Sudohack-777/friends-chat/main"; Invoke-WebRequest "$base/install.bat" -OutFile "$env:TEMP\friends-install.bat"; & "$env:TEMP\friends-install.bat"
 ```
 
-GitHub хранит и раздаёт файлы клиента. Сам сервер и Cloudflare Tunnel должны оставаться запущенными на телефоне.
+GitHub хранит и раздаёт файлы клиента, а также текущий адрес сервера. Сам сервер и Cloudflare Tunnel должны оставаться запущенными на телефоне.
 
 ## Доступ через интернет и смена IP
 
-В клиенте можно изменить адрес при старте или запустить с `--server wss://chat.example.org`. Тексты сообщений шифруются AES-GCM в SQLite, но сервер их расшифровывает; это не сквозное шифрование. Используй `wss://` через Cloudflare Tunnel или другой TLS reverse proxy, так как сам `server.py` принимает незашифрованный `ws://`.
+В клиенте можно вручную задать адрес через `--server wss://chat.example.org`. Для неизменного публичного hostname нужен собственный домен и настроенный Cloudflare Named Tunnel. Тексты сообщений шифруются AES-GCM в SQLite, но сервер их расшифровывает; это не сквозное шифрование. Используй `wss://` через Cloudflare Tunnel или другой TLS reverse proxy, так как сам `server.py` принимает незашифрованный `ws://`.
 
 ## Команды в клиенте
 
