@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import getpass
 import json
 import os
 import re
@@ -96,10 +97,43 @@ def fetch_user(username):
 def validate_account(username, password, nick):
     if not re.fullmatch(r"[A-Za-z0-9_-]{3,24}", username):
         raise AppError("Логин: 3–24 символа, только латиница, цифры, _ и -.")
-    if len(password) < 10 or len(password.encode("utf-8")) > 72:
-        raise AppError("Пароль должен быть не короче 10 символов и занимать не больше 72 байт.")
+    validate_password(password)
     if not 1 <= len(nick.strip()) <= 32:
         raise AppError("Ник должен содержать от 1 до 32 символов.")
+
+
+def validate_password(password):
+    if len(password) < 10 or len(password.encode("utf-8")) > 72:
+        raise AppError("Пароль должен быть не короче 10 символов и занимать не больше 72 байт.")
+
+
+def reset_password(username):
+    if not DB_PATH.is_file():
+        raise AppError(f"База не найдена: {DB_PATH}. Укажи правильный путь через --db.")
+    user = fetch_user(username)
+    if user is None:
+        raise AppError(f"Пользователь @{username} не найден в базе {DB_PATH}.")
+    if user["status"] == "online":
+        raise AppError("Сначала останови сервер клавишами Ctrl+C, затем повтори сброс.")
+
+    for _ in range(3):
+        password = getpass.getpass("Новый пароль (ввод скрыт): ")
+        try:
+            validate_password(password)
+        except AppError as exc:
+            console.print(f"[red]{exc}[/]")
+            continue
+        confirmation = getpass.getpass("Повтори новый пароль: ")
+        if password != confirmation:
+            console.print("[red]Пароли не совпали. Попробуй ещё раз.[/]")
+            continue
+        password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=12))
+        with db_connect() as db:
+            db.execute("UPDATE users SET password_hash=? WHERE id=?", (password_hash, user["id"]))
+        console.print(f"[bold green]Пароль для @{user['username']} изменён.[/]")
+        console.print("Передай новый пароль пользователю лично.")
+        return
+    raise AppError("Пароль не изменён: не удалось подтвердить корректный новый пароль.")
 
 
 async def authenticate(websocket, first):
@@ -313,8 +347,15 @@ def main():
     parser.add_argument("--host", default=os.getenv("CHAT_BIND", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("CHAT_PORT", "8765")))
     parser.add_argument("--db", default=os.getenv("MESSENGER_DB", str(DB_PATH)))
+    parser.add_argument("--reset-password", metavar="USERNAME", help="сбросить пароль пользователя локально на сервере")
     args = parser.parse_args()
     DB_PATH = Path(args.db).expanduser().resolve()
+    if args.reset_password:
+        try:
+            reset_password(args.reset_password.strip())
+        except AppError as exc:
+            console.print(f"[bold red]Не удалось сбросить пароль:[/] {exc}")
+        return
     try:
         asyncio.run(run_server(args.host, args.port))
     except KeyboardInterrupt:

@@ -361,6 +361,8 @@ async def connect_and_auth(server_url):
         response = json.loads(await websocket.recv())
         if not response.get("ok"):
             console.print(f"[bold red]Не удалось войти:[/] {response.get('error')}")
+            if mode == "1":
+                console.print("[dim]Забыл пароль? Попроси владельца сервера сбросить его командой: python server.py --reset-password USERNAME[/]")
             await websocket.close()
             continue
         return websocket, response["data"]["profile"], mode == "2"
