@@ -21,7 +21,7 @@ from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, St
 
 console = Console()
 CONFIG_PATH = Path.home() / ".friends-chat" / "config.json"
-SERVER_URL_SOURCE = "https://raw.githubusercontent.com/Sudohack-777/friends-chat/main/server_url.txt"
+SERVER_URL_SOURCE = "https://api.github.com/repos/Sudohack-777/friends-chat/contents/server_url.txt?ref=main"
 
 
 def normalize_server(value):
@@ -45,8 +45,13 @@ def save_config(config):
 
 def fetch_server_url():
     request = Request(
-        f"{SERVER_URL_SOURCE}?_={int(datetime.now().timestamp())}",
-        headers={"Cache-Control": "no-cache", "User-Agent": "FriendsChat/1.0"},
+        SERVER_URL_SOURCE,
+        headers={
+            "Accept": "application/vnd.github.raw+json",
+            "Cache-Control": "no-cache",
+            "User-Agent": "FriendsChat/1.0",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
     )
     try:
         with urlopen(request, timeout=3) as response:
