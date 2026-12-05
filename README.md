@@ -154,6 +154,8 @@ Windows PowerShell:
 $api = "https://api.github.com/repos/Sudohack-777/friends-chat/contents"; curl.exe -fsSL -H "Accept: application/vnd.github.raw+json" -H "X-GitHub-Api-Version: 2022-11-28" -H "User-Agent: FriendsChat/1.0" -H "Cache-Control: no-cache" "$api/install.bat?ref=main" -o "$env:TEMP\friends-install.bat"; & "$env:TEMP\friends-install.bat"
 ```
 
+Установщик Windows сам проверяет Python и затем ставит все библиотеки клиента одной командой. Если Python ещё не установлен, скрипт попробует установить Python Install Manager и Python 3.14 через WinGet; если WinGet недоступен, установи Python с [официальной страницы](https://www.python.org/downloads/windows/) и повтори установку.
+
 GitHub хранит и раздаёт файлы клиента, а также текущий адрес сервера. Сам сервер и Cloudflare Tunnel должны оставаться запущенными на телефоне.
 
 После установки на Windows закрой окно PowerShell, открой новое и запускай клиент короткой командой:
