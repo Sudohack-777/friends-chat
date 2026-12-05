@@ -243,6 +243,11 @@ class MessengerApp(App):
         except ValueError:
             pass
         text = Text()
+        source = item.get("source", "messenger")
+        if source == "telegram":
+            text.append("✈ TELEGRAM  ", style="bold #00ff9c")
+        else:
+            text.append("● FRIENDS CHAT  ", style="bold #39ff14")
         text.append(f"{item.get('sender_nick') or item['sender']}  ·  {stamp}\n", style="bold #39ff14" if mine else "bold #00ff9c")
         text.append(item["body"], style="#d7ffd9")
         return Static(Panel(text, border_style="#39ff14" if mine else "#176b2b", box=box.ROUNDED, padding=(0, 1), style="on #030803"), classes="bubble")

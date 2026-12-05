@@ -89,7 +89,8 @@ def init_db():
                 recipient_id INTEGER NOT NULL REFERENCES users(id),
                 nonce BLOB NOT NULL,
                 body BLOB NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'messenger'
             );
             CREATE INDEX IF NOT EXISTS messages_pair_idx ON messages(sender_id, recipient_id, id);
             CREATE TABLE IF NOT EXISTS telegram_links (
@@ -109,6 +110,9 @@ def init_db():
                 value TEXT NOT NULL
             );
         """)
+        message_columns = {row["name"] for row in db.execute("PRAGMA table_info(messages)")}
+        if "source" not in message_columns:
+            db.execute("ALTER TABLE messages ADD COLUMN source TEXT NOT NULL DEFAULT 'messenger'")
         db.execute("UPDATE users SET status='offline',last_online=? WHERE status='online'", (now_iso(),))
 
 
@@ -280,15 +284,15 @@ async def handle_telegram_update(update):
             db.execute("DELETE FROM telegram_threads WHERE chat_id=?", (chat_id,))
             await send_telegram_text(chat_id, "Диалог Friends Chat больше недоступен.")
             return
-        body = f"Telegram: {text}"
+        body = text
         stamp = now_iso()
         nonce = secrets.token_bytes(12)
         sealed = CIPHER.encrypt(nonce, body.encode("utf-8"), None)
-        cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at) VALUES(?,?,?,?,?)",
+        cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at,source) VALUES(?,?,?,?,?,'telegram')",
                          (link["user_id"], link["messenger_user_id"], nonce, sealed, stamp))
         forwarded = {"id": cur.lastrowid, "sender": link["owner_username"],
                      "sender_nick": link["owner_nick"], "recipient": link["messenger_username"],
-                     "body": body, "created_at": stamp}
+                     "body": body, "created_at": stamp, "source": "telegram"}
     active = SESSIONS.get(link["messenger_username"].lower())
     if active:
         await send_frame(active, {"event": "new_message", "message": forwarded})
@@ -323,7 +327,7 @@ async def start_telegram_bot():
     global TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME
     TELEGRAM_BOT_TOKEN = read_telegram_token()
     if not TELEGRAM_BOT_TOKEN:
-        console.print(f"[dim]Telegram выключен. Для включения добавь токен в {TELEGRAM_TOKEN_PATH.name}.[/]")
+        console.print(f"[dim]Telegram не настроен — обычный мессенджер работает. Для связки добавь токен в {TELEGRAM_TOKEN_PATH.name}.[/]")
         return None
     try:
         bot = await telegram_api("getMe")
@@ -470,7 +474,7 @@ async def dispatch(session, kind, payload):
             if not allowed:
                 raise AppError("Сначала добавь пользователя в контакты: /add username.")
             rows = db.execute("""
-                SELECT m.id,m.nonce,m.body,m.created_at,s.username AS sender,s.nick AS sender_nick
+                SELECT m.id,m.nonce,m.body,m.created_at,m.source,s.username AS sender,s.nick AS sender_nick
                 FROM messages m JOIN users s ON s.id=m.sender_id
                 WHERE m.id IN (SELECT id FROM messages
                     WHERE (sender_id=? AND recipient_id=?) OR (sender_id=? AND recipient_id=?)
@@ -499,10 +503,10 @@ async def dispatch(session, kind, payload):
             stamp = now_iso()
             nonce = secrets.token_bytes(12)
             sealed = CIPHER.encrypt(nonce, body.encode("utf-8"), None)
-            cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at) VALUES(?,?,?,?,?)",
+            cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at,source) VALUES(?,?,?,?,?,'messenger')",
                              (me["id"], target["id"], nonce, sealed, stamp))
             message = {"id": cur.lastrowid, "sender": session.username, "sender_nick": me["nick"],
-                       "recipient": target["username"], "body": body, "created_at": stamp}
+                       "recipient": target["username"], "body": body, "created_at": stamp, "source": "messenger"}
         active = SESSIONS.get(target["username"].lower())
         if active:
             await send_frame(active, {"event": "new_message", "message": message})
@@ -529,12 +533,12 @@ async def dispatch(session, kind, payload):
             if link is None:
                 raise AppError("Этот контакт ещё не привязал Telegram. Попроси его выполнить /telegram-link.")
         await send_telegram_text(link["chat_id"], f"Friends Chat от @{me['username']}:\n{body}")
-        stored_body = f"Telegram: {body}"
+        stored_body = body
         stamp = now_iso()
         nonce = secrets.token_bytes(12)
         sealed = CIPHER.encrypt(nonce, stored_body.encode("utf-8"), None)
         with db_connect() as db:
-            cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at) VALUES(?,?,?,?,?)",
+            cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at,source) VALUES(?,?,?,?,?,'telegram')",
                              (me["id"], target["id"], nonce, sealed, stamp))
             db.execute("""
                 INSERT INTO telegram_threads(chat_id,telegram_owner_id,messenger_user_id,updated_at)
@@ -545,7 +549,7 @@ async def dispatch(session, kind, payload):
                     updated_at=excluded.updated_at
             """, (link["chat_id"], target["id"], me["id"], stamp))
         message = {"id": cur.lastrowid, "sender": me["username"], "sender_nick": me["nick"],
-                   "recipient": target["username"], "body": stored_body, "created_at": stamp}
+                   "recipient": target["username"], "body": stored_body, "created_at": stamp, "source": "telegram"}
         active = SESSIONS.get(target["username"].lower())
         if active:
             await send_frame(active, {"event": "new_message", "message": message})
