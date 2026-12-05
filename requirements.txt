@@ -3,3 +3,4 @@ textual>=0.60,<2
 rich>=13,<15
 bcrypt>=4,<6
 cryptography>=42,<47
+telethon>=1.45,<2

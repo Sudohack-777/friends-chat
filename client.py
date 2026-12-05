@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from urllib.error import URLError
@@ -23,6 +24,7 @@ from textual.widgets import Footer, Header, Input, Label, ListItem, ListView, St
 
 console = Console()
 CONFIG_PATH = Path.home() / ".friends-chat" / "config.json"
+TELEGRAM_SESSION_DIR = Path.home() / ".friends-chat" / "telegram_sessions"
 SERVER_URL_SOURCE = "https://api.github.com/repos/Sudohack-777/friends-chat/contents/server_url.txt?ref=main"
 NEON_GREEN = "#39ff14"
 MATRIX_GREEN = "#00ff9c"
@@ -55,6 +57,126 @@ def read_config():
 def save_config(config):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass
+
+
+def telegram_session_base(username):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,24}", username):
+        raise ValueError("Логин Friends Chat имеет неверный формат.")
+    return TELEGRAM_SESSION_DIR / username.lower()
+
+
+def telegram_accounts(config):
+    return config.setdefault("telegram_accounts", {})
+
+
+async def telegram_login():
+    try:
+        from telethon import TelegramClient
+        from telethon.errors import SessionPasswordNeededError
+    except ImportError:
+        console.print("[red]Telethon не установлен. Повтори установку клиента из GitHub.[/]")
+        return
+
+    messenger_username = Prompt.ask("Логин Friends Chat").strip()
+    try:
+        session_base = telegram_session_base(messenger_username)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/]")
+        return
+
+    config = read_config()
+    accounts = telegram_accounts(config)
+    existing = accounts.get(messenger_username.lower())
+    session_file = Path(f"{session_base}.session")
+    if existing and session_file.exists():
+        client = TelegramClient(str(session_base), int(existing["api_id"]), existing["api_hash"])
+        try:
+            await client.connect()
+            if await client.is_user_authorized():
+                me = await client.get_me()
+                console.print(f"[green]Личный Telegram уже подключён: @{me.username or me.id}[/]")
+                return
+        finally:
+            await client.disconnect()
+
+    api_id_text = Prompt.ask("API ID из my.telegram.org/apps").strip()
+    try:
+        api_id = int(api_id_text)
+    except ValueError:
+        console.print("[red]API ID должен быть числом.[/]")
+        return
+    api_hash = Prompt.ask("API hash", password=True).strip()
+    phone = Prompt.ask("Номер телефона Telegram, например +79990000000").strip()
+    if not api_hash or not phone:
+        console.print("[red]Нужны API hash и номер телефона.[/]")
+        return
+
+    TELEGRAM_SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(TELEGRAM_SESSION_DIR, 0o700)
+    except OSError:
+        pass
+    client = TelegramClient(str(session_base), api_id, api_hash)
+    try:
+        await client.connect()
+        if not await client.is_user_authorized():
+            await client.send_code_request(phone)
+            code = Prompt.ask("Код входа из Telegram", password=True).strip()
+            try:
+                await client.sign_in(phone=phone, code=code)
+            except SessionPasswordNeededError:
+                password = Prompt.ask("Пароль двухэтапной проверки Telegram", password=True)
+                await client.sign_in(password=password)
+        me = await client.get_me()
+        if me is None:
+            raise RuntimeError("Telegram не подтвердил вход.")
+        accounts[messenger_username.lower()] = {"api_id": api_id, "api_hash": api_hash}
+        save_config(config)
+        try:
+            os.chmod(session_file, 0o600)
+        except OSError:
+            pass
+        console.print(f"[bold green]Подключён личный Telegram: @{me.username or me.id}[/]")
+        console.print(f"Сессия хранится только на этом устройстве: {session_file}")
+        console.print("Не копируй и не отправляй файл .session: он даёт доступ к аккаунту.")
+    except Exception as exc:
+        console.print(f"[bold red]Не удалось подключить Telegram:[/] {type(exc).__name__}: {exc}")
+    finally:
+        await client.disconnect()
+
+
+async def telegram_logout():
+    try:
+        from telethon import TelegramClient
+    except ImportError:
+        console.print("[red]Telethon не установлен. Повтори установку клиента из GitHub.[/]")
+        return
+    username = Prompt.ask("Логин Friends Chat для отвязки").strip()
+    try:
+        session_base = telegram_session_base(username)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/]")
+        return
+    config = read_config()
+    accounts = telegram_accounts(config)
+    credentials = accounts.get(username.lower())
+    if not credentials:
+        console.print("[yellow]Личный Telegram для этого логина не подключён.[/]")
+        return
+    client = TelegramClient(str(session_base), int(credentials["api_id"]), credentials["api_hash"])
+    try:
+        await client.connect()
+        if await client.is_user_authorized():
+            await client.log_out()
+    finally:
+        await client.disconnect()
+    accounts.pop(username.lower(), None)
+    save_config(config)
+    console.print("[green]Личный Telegram отключён на этом устройстве.[/]")
 
 
 def welcome_panel(frame, nick, caption):
@@ -134,6 +256,14 @@ class NetworkEvent(Message):
         self.frame = frame
 
 
+class TelegramIncomingEvent(Message):
+    def __init__(self, peer, chat_id, body):
+        super().__init__()
+        self.peer = peer
+        self.chat_id = chat_id
+        self.body = body
+
+
 class MessengerApp(App):
     TITLE = "Friends Chat"
     CSS = """
@@ -165,6 +295,10 @@ class MessengerApp(App):
         self.receiver_task = None
         self.contacts = {}
         self.active_username = None
+        self.telegram_client = None
+        self.telegram_handler = None
+        self.active_telegram_peer = None
+        self.active_telegram_chat_id = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -183,7 +317,87 @@ class MessengerApp(App):
         self.receiver_task = asyncio.create_task(self.receive_loop())
         await self.refresh_contacts()
         await self.show_info("Добро пожаловать!\nНайди друга командой /search имя, затем добавь /add username.\nВыбери контакт слева, чтобы открыть чат.")
+        await self.connect_personal_telegram()
         self.query_one("#composer", Input).focus()
+
+    async def connect_personal_telegram(self):
+        credentials = telegram_accounts(read_config()).get(self.profile["username"].lower())
+        if not credentials:
+            return
+        session_base = telegram_session_base(self.profile["username"])
+        if not Path(f"{session_base}.session").exists():
+            return
+        client = None
+        try:
+            from telethon import TelegramClient, events
+            client = TelegramClient(str(session_base), int(credentials["api_id"]), credentials["api_hash"])
+            await client.connect()
+            if not await client.is_user_authorized():
+                await client.disconnect()
+                self.notify("Сессия Telegram завершилась. Запусти client.py --telegram-login.", severity="warning")
+                return
+            me = await client.get_me()
+
+            async def handle_incoming(message_event):
+                if not message_event.is_private or not message_event.raw_text:
+                    return
+                sender = await message_event.get_sender()
+                sender_id = sender.id
+                peer = f"@{sender.username}" if getattr(sender, "username", None) else f"id:{sender_id}"
+                self.post_message(TelegramIncomingEvent(peer, sender_id, message_event.raw_text))
+
+            self.telegram_handler = handle_incoming
+            client.add_event_handler(handle_incoming, events.NewMessage(incoming=True))
+            self.telegram_client = client
+            self.notify(f"Личный Telegram подключён на этом устройстве: @{me.username or me.id}")
+        except Exception as exc:
+            self.notify(f"Не удалось подключить локальную сессию Telegram: {type(exc).__name__}", severity="error")
+            if client:
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+
+    async def show_personal_telegram_history(self, peer):
+        if not self.telegram_client:
+            raise RuntimeError("Личный Telegram не подключён. Закрой клиент и запусти client.py --telegram-login.")
+        target = int(peer[3:]) if peer.startswith("id:") else peer
+        try:
+            entity = await self.telegram_client.get_entity(target)
+            rows = []
+            async for item in self.telegram_client.iter_messages(entity, limit=100):
+                if not item.message:
+                    continue
+                mine = bool(item.out)
+                rows.append({
+                    "id": item.id,
+                    "sender": self.profile["username"] if mine else peer,
+                    "sender_nick": "Вы" if mine else peer,
+                    "body": item.message,
+                    "created_at": item.date.isoformat(),
+                    "source": "telegram",
+                })
+        except Exception as exc:
+            raise RuntimeError(f"Не удалось открыть Telegram-чат: {type(exc).__name__}") from exc
+        self.active_username = None
+        self.active_telegram_peer = peer
+        self.active_telegram_chat_id = entity.id
+        history = self.query_one("#history", VerticalScroll)
+        await history.remove_children()
+        if not rows:
+            await history.mount(Static(Panel("История Telegram пока пуста.", border_style="#176b2b", box=box.ROUNDED)))
+        else:
+            for item in reversed(rows):
+                await history.mount(self.message_card(item))
+        history.scroll_end(animate=False)
+        self.query_one("#chat-title", Static).update(f"✈ TELEGRAM  ·  {peer}")
+
+    async def on_telegram_incoming_event(self, event: TelegramIncomingEvent):
+        if self.active_telegram_chat_id == event.chat_id:
+            await self.show_personal_telegram_history(self.active_telegram_peer)
+        else:
+            excerpt = event.body.replace("\n", " ")[:72]
+            self.notify(f"✈ Telegram {event.peer}: {excerpt}")
 
     async def api(self, kind, payload=None):
         self.serial += 1
@@ -262,7 +476,7 @@ class MessengerApp(App):
         command = parts[0].lower()
         argument = parts[1].strip() if len(parts) > 1 else ""
         if command == "/help":
-            await self.show_info("/search имя — поиск пользователей\n/add username — добавить контакт\n/nick новый ник — сменить ник\n/telegram-link — привязать Telegram\n/tg username текст — написать контакту в Telegram\n/telegram-unlink — отвязать свой Telegram\n/users — обновить статусы\n/help — помощь")
+            await self.show_info("/search имя — поиск пользователей\n/add username — добавить контакт\n/nick новый ник — сменить ник\n/tg @username — открыть личный Telegram-чат\n/tg @username текст — отправить от своего Telegram-аккаунта\n/tg friends_username текст — написать контакту через Telegram-бота\n/telegram-link — необязательная привязка к боту\n/telegram-unlink — отвязать Telegram-бота\n/users — обновить статусы\n/help — помощь\n\nЛичный аккаунт настраивается отдельно: client.py --telegram-login")
         elif command == "/users":
             await self.refresh_contacts()
             self.notify("Список контактов обновлён")
@@ -296,12 +510,32 @@ class MessengerApp(App):
             self.notify("Telegram отвязан" if result["unlinked"] else "Telegram ещё не привязан")
         elif command == "/tg":
             values = argument.split(maxsplit=1)
-            if len(values) != 2:
-                raise RuntimeError("Формат: /tg username текст сообщения")
-            result = await self.api("telegram_send", {"username": values[0], "body": values[1]})
-            self.active_username = result["username"]
-            await self.show_history(self.active_username)
-            self.notify("Сообщение отправлено в Telegram")
+            if not values:
+                raise RuntimeError("Формат: /tg @username [текст сообщения]")
+            if values[0].startswith("@") or values[0].startswith("id:"):
+                if not self.telegram_client:
+                    raise RuntimeError("Личный Telegram не подключён. Закрой клиент и запусти client.py --telegram-login.")
+                if values[0].startswith("id:") and not values[0][3:].isdigit():
+                    raise RuntimeError("Для скрытого username укажи числовой ID: /tg id:123456789")
+                target = int(values[0][3:]) if values[0].startswith("id:") else values[0]
+                if len(values) == 2:
+                    if len(values[1]) > 4096:
+                        raise RuntimeError("Сообщение Telegram не должно превышать 4096 символов.")
+                    try:
+                        await self.telegram_client.send_message(target, values[1])
+                    except Exception as exc:
+                        raise RuntimeError(f"Telegram не отправил сообщение: {type(exc).__name__}") from exc
+                    self.notify(f"✈ Отправлено в Telegram: {values[0]}")
+                await self.show_personal_telegram_history(values[0])
+            else:
+                if len(values) != 2:
+                    raise RuntimeError("Для бота используй формат: /tg friends_username текст")
+                result = await self.api("telegram_send", {"username": values[0], "body": values[1]})
+                self.active_username = result["username"]
+                self.active_telegram_peer = None
+                self.active_telegram_chat_id = None
+                await self.show_history(self.active_username)
+                self.notify("Сообщение отправлено через Telegram-бота")
         else:
             raise RuntimeError("Неизвестная команда. Введи /help")
 
@@ -330,6 +564,8 @@ class MessengerApp(App):
         if not username:
             return
         self.active_username = username
+        self.active_telegram_peer = None
+        self.active_telegram_chat_id = None
         try:
             await self.show_history(username)
             self.query_one("#composer", Input).focus()
@@ -360,6 +596,10 @@ class MessengerApp(App):
     async def on_unmount(self):
         if self.receiver_task:
             self.receiver_task.cancel()
+        if self.telegram_client:
+            if self.telegram_handler:
+                self.telegram_client.remove_event_handler(self.telegram_handler)
+            await self.telegram_client.disconnect()
         await self.websocket.close()
 
 
@@ -390,7 +630,16 @@ async def connect_and_auth(server_url):
 async def main():
     parser = argparse.ArgumentParser(description="Friends Chat terminal client")
     parser.add_argument("--server", help="Адрес сервера, например ws://192.168.1.20:8765")
+    telegram_actions = parser.add_mutually_exclusive_group()
+    telegram_actions.add_argument("--telegram-login", action="store_true", help="подключить личный Telegram на этом устройстве")
+    telegram_actions.add_argument("--telegram-logout", action="store_true", help="отключить личный Telegram на этом устройстве")
     args = parser.parse_args()
+    if args.telegram_login:
+        await telegram_login()
+        return
+    if args.telegram_logout:
+        await telegram_logout()
+        return
     config = read_config()
     default = args.server or os.getenv("MESSENGER_SERVER") or fetch_server_url() or config.get("server", "")
     console.print(Panel("[bold #39ff14]FRIENDS CHAT[/]\n[dim green]терминальный мессенджер[/]", border_style=NEON_GREEN, box=box.DOUBLE, style="green on #020602"))

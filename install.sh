@@ -39,13 +39,13 @@ if command -v pkg >/dev/null 2>&1; then
   if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
     python -m venv --system-site-packages "$APP_DIR/.venv"
   fi
-  "$APP_DIR/.venv/bin/python" -m pip install 'websockets>=12,<16' 'textual>=0.60,<2' 'rich>=13,<15'
+  "$APP_DIR/.venv/bin/python" -m pip install 'websockets>=12,<16' 'textual>=0.60,<2' 'rich>=13,<15' 'telethon>=1.45,<2'
 else
   PYTHON="$(command -v python3 || command -v python || true)"
   if [ -z "$PYTHON" ]; then echo "Install Python 3.10+ and retry." >&2; exit 1; fi
   "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else 1)' || { echo "Python 3.10+ is required." >&2; exit 1; }
   if [ ! -x "$APP_DIR/.venv/bin/python" ]; then "$PYTHON" -m venv "$APP_DIR/.venv"; fi
-  "$APP_DIR/.venv/bin/python" -m pip install 'websockets>=12,<16' 'textual>=0.60,<2' 'rich>=13,<15' 'bcrypt>=4,<6'
+  "$APP_DIR/.venv/bin/python" -m pip install 'websockets>=12,<16' 'textual>=0.60,<2' 'rich>=13,<15' 'bcrypt>=4,<6' 'telethon>=1.45,<2'
 fi
 
 if [ -n "$SERVER_URL" ]; then
