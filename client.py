@@ -257,7 +257,7 @@ class MessengerApp(App):
         command = parts[0].lower()
         argument = parts[1].strip() if len(parts) > 1 else ""
         if command == "/help":
-            await self.show_info("/search имя — поиск пользователей\n/add username — добавить контакт\n/nick новый ник — сменить ник\n/users — обновить статусы\n/help — помощь")
+            await self.show_info("/search имя — поиск пользователей\n/add username — добавить контакт\n/nick новый ник — сменить ник\n/telegram-link — привязать Telegram\n/tg username текст — написать контакту в Telegram\n/telegram-unlink — отвязать свой Telegram\n/users — обновить статусы\n/help — помощь")
         elif command == "/users":
             await self.refresh_contacts()
             self.notify("Список контактов обновлён")
@@ -283,6 +283,20 @@ class MessengerApp(App):
             self.profile["nick"] = result["nick"]
             self.title = f"Friends Chat — {result['nick']} (@{self.profile['username']})"
             self.notify("Ник обновлён")
+        elif command == "/telegram-link":
+            result = await self.api("telegram_link")
+            await self.show_info("ПРИВЯЗКА TELEGRAM\n\nОткрой эту ссылку в Telegram и нажми Start:\n\n" + result["url"] + "\n\nСсылка действует 10 минут.")
+        elif command == "/telegram-unlink":
+            result = await self.api("telegram_unlink")
+            self.notify("Telegram отвязан" if result["unlinked"] else "Telegram ещё не привязан")
+        elif command == "/tg":
+            values = argument.split(maxsplit=1)
+            if len(values) != 2:
+                raise RuntimeError("Формат: /tg username текст сообщения")
+            result = await self.api("telegram_send", {"username": values[0], "body": values[1]})
+            self.active_username = result["username"]
+            await self.show_history(self.active_username)
+            self.notify("Сообщение отправлено в Telegram")
         else:
             raise RuntimeError("Неизвестная команда. Введи /help")
 

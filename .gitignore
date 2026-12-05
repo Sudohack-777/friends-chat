@@ -20,3 +20,4 @@ messenger.db
 messenger.db-shm
 messenger.db-wal
 messenger.key
+telegram_token.txt

@@ -8,6 +8,9 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from time import time
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 import bcrypt
 import secrets
@@ -19,8 +22,12 @@ from rich.panel import Panel
 console = Console()
 DB_PATH = Path(os.getenv("MESSENGER_DB", Path(__file__).with_name("messenger.db")))
 KEY_PATH = Path(os.getenv("MESSENGER_KEY", Path(__file__).with_name("messenger.key")))
+TELEGRAM_TOKEN_PATH = Path(os.getenv("TELEGRAM_TOKEN_FILE", Path(__file__).with_name("telegram_token.txt")))
 CIPHER = None
 SESSIONS = {}
+TELEGRAM_BOT_TOKEN = ""
+TELEGRAM_BOT_USERNAME = None
+TELEGRAM_LINK_CODES = {}
 
 
 class AppError(Exception):
@@ -85,6 +92,22 @@ def init_db():
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS messages_pair_idx ON messages(sender_id, recipient_id, id);
+            CREATE TABLE IF NOT EXISTS telegram_links (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                chat_id INTEGER NOT NULL UNIQUE,
+                telegram_username TEXT,
+                linked_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS telegram_threads (
+                chat_id INTEGER PRIMARY KEY,
+                telegram_owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                messenger_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS telegram_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
         """)
         db.execute("UPDATE users SET status='offline',last_online=? WHERE status='online'", (now_iso(),))
 
@@ -134,6 +157,184 @@ def reset_password(username):
         console.print("Передай новый пароль пользователю лично.")
         return
     raise AppError("Пароль не изменён: не удалось подтвердить корректный новый пароль.")
+
+
+def read_telegram_token():
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        return TELEGRAM_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+async def telegram_api(method, payload=None, timeout=40):
+    if not TELEGRAM_BOT_TOKEN:
+        raise AppError("Telegram-бот не настроен на сервере.")
+    request = Request(
+        f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/{method}",
+        data=json.dumps(payload or {}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "FriendsChat/1.0"},
+    )
+
+    def send_request():
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        response = await asyncio.to_thread(send_request)
+    except (OSError, URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise AppError(f"Не удалось связаться с Telegram ({type(exc).__name__}).") from exc
+    if not response.get("ok"):
+        raise AppError(f"Telegram API: {response.get('description', 'неизвестная ошибка')}.")
+    return response.get("result")
+
+
+async def send_telegram_text(chat_id, text):
+    return await telegram_api("sendMessage", {"chat_id": chat_id, "text": text})
+
+
+async def handle_telegram_update(update):
+    message = update.get("message") or {}
+    chat = message.get("chat") or {}
+    if chat.get("type") != "private":
+        return
+    chat_id = chat.get("id")
+    text = str(message.get("text") or "").strip()
+    if not chat_id or not text:
+        return
+
+    first, _, argument = text.partition(" ")
+    command = first.split("@", 1)[0].lower()
+    if command == "/start":
+        link_code = argument.strip()
+        link = TELEGRAM_LINK_CODES.pop(link_code, None) if link_code else None
+        if not link:
+            await send_telegram_text(chat_id, "Открой ссылку привязки из Friends Chat, чтобы подключить аккаунт.")
+            return
+        user_id, expires_at = link
+        if time() > expires_at:
+            await send_telegram_text(chat_id, "Ссылка устарела. Создай новую командой /telegram-link в Friends Chat.")
+            return
+        telegram_username = (message.get("from") or {}).get("username")
+        with db_connect() as db:
+            other = db.execute("SELECT user_id FROM telegram_links WHERE chat_id=?", (chat_id,)).fetchone()
+            if other and other["user_id"] != user_id:
+                await send_telegram_text(chat_id, "Этот Telegram уже привязан к другому Friends Chat аккаунту.")
+                return
+            old_link = db.execute("SELECT chat_id FROM telegram_links WHERE user_id=?", (user_id,)).fetchone()
+            if old_link and old_link["chat_id"] != chat_id:
+                db.execute("DELETE FROM telegram_threads WHERE chat_id=?", (old_link["chat_id"],))
+            db.execute("""
+                INSERT INTO telegram_links(user_id,chat_id,telegram_username,linked_at)
+                VALUES(?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    chat_id=excluded.chat_id,
+                    telegram_username=excluded.telegram_username,
+                    linked_at=excluded.linked_at
+            """, (user_id, chat_id, telegram_username, now_iso()))
+            user = db.execute("SELECT username FROM users WHERE id=?", (user_id,)).fetchone()
+        if user:
+            await send_telegram_text(chat_id, f"Telegram привязан к Friends Chat @{user['username']}.")
+        else:
+            await send_telegram_text(chat_id, "Аккаунт Friends Chat не найден. Создай новую ссылку привязки.")
+        return
+
+    if command == "/unlink":
+        with db_connect() as db:
+            db.execute("DELETE FROM telegram_links WHERE chat_id=?", (chat_id,))
+            db.execute("DELETE FROM telegram_threads WHERE chat_id=?", (chat_id,))
+        await send_telegram_text(chat_id, "Связь с Friends Chat удалена.")
+        return
+
+    if command in ("/help", "/start"):
+        await send_telegram_text(chat_id, "Напиши сюда ответ на последнее сообщение, отправленное из Friends Chat командой /tg. Для отвязки используй /unlink.")
+        return
+    if command.startswith("/"):
+        await send_telegram_text(chat_id, "Поддерживаются обычные текстовые ответы и команда /unlink.")
+        return
+    if len(text) > 4000:
+        await send_telegram_text(chat_id, "Сообщение слишком длинное для Friends Chat (максимум 4000 символов).")
+        return
+
+    with db_connect() as db:
+        link = db.execute("""
+            SELECT tl.user_id, u.username AS owner_username, u.nick AS owner_nick,
+                   tt.messenger_user_id, m.username AS messenger_username
+            FROM telegram_links tl
+            JOIN users u ON u.id=tl.user_id
+            LEFT JOIN telegram_threads tt ON tt.chat_id=tl.chat_id
+            LEFT JOIN users m ON m.id=tt.messenger_user_id
+            WHERE tl.chat_id=?
+        """, (chat_id,)).fetchone()
+        if link is None:
+            await send_telegram_text(chat_id, "Сначала привяжи Telegram из Friends Chat командой /telegram-link.")
+            return
+        if link["messenger_user_id"] is None:
+            await send_telegram_text(chat_id, "Пока нет активного диалога. Друг должен написать тебе из Friends Chat командой /tg USERNAME текст.")
+            return
+        allowed = db.execute("SELECT 1 FROM contacts WHERE user_id=? AND contact_id=?",
+                             (link["user_id"], link["messenger_user_id"])).fetchone()
+        if not allowed:
+            db.execute("DELETE FROM telegram_threads WHERE chat_id=?", (chat_id,))
+            await send_telegram_text(chat_id, "Диалог Friends Chat больше недоступен.")
+            return
+        body = f"Telegram: {text}"
+        stamp = now_iso()
+        nonce = secrets.token_bytes(12)
+        sealed = CIPHER.encrypt(nonce, body.encode("utf-8"), None)
+        cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at) VALUES(?,?,?,?,?)",
+                         (link["user_id"], link["messenger_user_id"], nonce, sealed, stamp))
+        forwarded = {"id": cur.lastrowid, "sender": link["owner_username"],
+                     "sender_nick": link["owner_nick"], "recipient": link["messenger_username"],
+                     "body": body, "created_at": stamp}
+    active = SESSIONS.get(link["messenger_username"].lower())
+    if active:
+        await send_frame(active, {"event": "new_message", "message": forwarded})
+    await send_telegram_text(chat_id, f"Сообщение передано в Friends Chat @{link['messenger_username']}.")
+
+
+async def telegram_poll_loop():
+    with db_connect() as db:
+        row = db.execute("SELECT value FROM telegram_state WHERE key='update_offset'").fetchone()
+    offset = int(row["value"]) if row else 0
+    while True:
+        try:
+            updates = await telegram_api("getUpdates", {
+                "offset": offset,
+                "timeout": 25,
+                "allowed_updates": ["message"],
+            }, timeout=35)
+            for update in updates:
+                await handle_telegram_update(update)
+                offset = update["update_id"] + 1
+                with db_connect() as db:
+                    db.execute("INSERT OR REPLACE INTO telegram_state(key,value) VALUES('update_offset',?)",
+                               (str(offset),))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            console.print(f"[yellow]Telegram: временная ошибка {type(exc).__name__}; повтор через 5 секунд.[/]")
+            await asyncio.sleep(5)
+
+
+async def start_telegram_bot():
+    global TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME
+    TELEGRAM_BOT_TOKEN = read_telegram_token()
+    if not TELEGRAM_BOT_TOKEN:
+        console.print(f"[dim]Telegram выключен. Для включения добавь токен в {TELEGRAM_TOKEN_PATH.name}.[/]")
+        return None
+    try:
+        bot = await telegram_api("getMe")
+        await telegram_api("deleteWebhook", {"drop_pending_updates": False})
+    except AppError as exc:
+        TELEGRAM_BOT_TOKEN = ""
+        console.print(f"[yellow]Telegram выключен: {exc}[/]")
+        return None
+    TELEGRAM_BOT_USERNAME = bot["username"]
+    console.print(f"[green]Telegram включён: @{TELEGRAM_BOT_USERNAME}[/]")
+    return asyncio.create_task(telegram_poll_loop(), name="telegram-poll")
 
 
 async def authenticate(websocket, first):
@@ -211,6 +412,24 @@ async def search_users(user_id, query):
 async def dispatch(session, kind, payload):
     if kind == "contacts":
         return {"contacts": await contacts_for(fetch_user(session.username)["id"])}
+    if kind == "telegram_link":
+        if not TELEGRAM_BOT_USERNAME:
+            raise AppError("Telegram не настроен. Попроси владельца сервера добавить токен бота в telegram_token.txt и перезапустить сервер.")
+        user = fetch_user(session.username)
+        for code, (_, expires_at) in list(TELEGRAM_LINK_CODES.items()):
+            if expires_at < time() or TELEGRAM_LINK_CODES[code][0] == user["id"]:
+                TELEGRAM_LINK_CODES.pop(code, None)
+        code = secrets.token_urlsafe(24)
+        TELEGRAM_LINK_CODES[code] = (user["id"], time() + 600)
+        return {"url": f"https://t.me/{TELEGRAM_BOT_USERNAME}?start={code}", "expires_in": 600}
+    if kind == "telegram_unlink":
+        user = fetch_user(session.username)
+        with db_connect() as db:
+            link = db.execute("SELECT chat_id FROM telegram_links WHERE user_id=?", (user["id"],)).fetchone()
+            if link:
+                db.execute("DELETE FROM telegram_threads WHERE chat_id=?", (link["chat_id"],))
+                db.execute("DELETE FROM telegram_links WHERE user_id=?", (user["id"],))
+        return {"unlinked": bool(link)}
     if kind == "search":
         user = fetch_user(session.username)
         return {"users": await search_users(user["id"], str(payload.get("query", "")))}
@@ -288,6 +507,49 @@ async def dispatch(session, kind, payload):
         if active:
             await send_frame(active, {"event": "new_message", "message": message})
         return {"message": message}
+    if kind == "telegram_send":
+        if not TELEGRAM_BOT_USERNAME:
+            raise AppError("Telegram не настроен на сервере.")
+        target_name = str(payload.get("username", "")).strip()
+        body = str(payload.get("body", "")).strip()
+        if not body or len(body) > 3800:
+            raise AppError("Текст для Telegram должен содержать от 1 до 3800 символов.")
+        with db_connect() as db:
+            me = db.execute("SELECT id,username,nick FROM users WHERE username=? COLLATE NOCASE",
+                            (session.username,)).fetchone()
+            target = db.execute("SELECT id,username,nick FROM users WHERE username=? COLLATE NOCASE",
+                                (target_name,)).fetchone()
+            if target is None:
+                raise AppError("Пользователь Friends Chat не найден.")
+            allowed = db.execute("SELECT 1 FROM contacts WHERE user_id=? AND contact_id=?",
+                                 (me["id"], target["id"])).fetchone()
+            if not allowed:
+                raise AppError("Сначала добавь пользователя в контакты: /add username.")
+            link = db.execute("SELECT chat_id FROM telegram_links WHERE user_id=?", (target["id"],)).fetchone()
+            if link is None:
+                raise AppError("Этот контакт ещё не привязал Telegram. Попроси его выполнить /telegram-link.")
+        await send_telegram_text(link["chat_id"], f"Friends Chat от @{me['username']}:\n{body}")
+        stored_body = f"Telegram: {body}"
+        stamp = now_iso()
+        nonce = secrets.token_bytes(12)
+        sealed = CIPHER.encrypt(nonce, stored_body.encode("utf-8"), None)
+        with db_connect() as db:
+            cur = db.execute("INSERT INTO messages(sender_id,recipient_id,nonce,body,created_at) VALUES(?,?,?,?,?)",
+                             (me["id"], target["id"], nonce, sealed, stamp))
+            db.execute("""
+                INSERT INTO telegram_threads(chat_id,telegram_owner_id,messenger_user_id,updated_at)
+                VALUES(?,?,?,?)
+                ON CONFLICT(chat_id) DO UPDATE SET
+                    telegram_owner_id=excluded.telegram_owner_id,
+                    messenger_user_id=excluded.messenger_user_id,
+                    updated_at=excluded.updated_at
+            """, (link["chat_id"], target["id"], me["id"], stamp))
+        message = {"id": cur.lastrowid, "sender": me["username"], "sender_nick": me["nick"],
+                   "recipient": target["username"], "body": stored_body, "created_at": stamp}
+        active = SESSIONS.get(target["username"].lower())
+        if active:
+            await send_frame(active, {"event": "new_message", "message": message})
+        return {"message": message, "username": target["username"]}
     raise AppError("Неизвестная команда.")
 
 
@@ -336,9 +598,15 @@ async def handler(websocket):
 
 async def run_server(host, port):
     init_db()
+    telegram_task = await start_telegram_bot()
     console.print(Panel(f"[bold cyan]Friends Chat сервер[/]\nСлушаю {host}:{port}\nБаза данных: {DB_PATH}", border_style="cyan", title="SERVER"))
-    async with websockets.serve(handler, host, port, max_size=64 * 1024, ping_interval=20, ping_timeout=20):
-        await asyncio.Future()
+    try:
+        async with websockets.serve(handler, host, port, max_size=64 * 1024, ping_interval=20, ping_timeout=20):
+            await asyncio.Future()
+    finally:
+        if telegram_task:
+            telegram_task.cancel()
+            await asyncio.gather(telegram_task, return_exceptions=True)
 
 
 def main():
