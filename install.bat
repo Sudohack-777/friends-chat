@@ -31,6 +31,18 @@ if not exist "%APP_DIR%\.venv\Scripts\python.exe" py -3 -m venv "%APP_DIR%\.venv
 if errorlevel 1 exit /b 1
 "%APP_DIR%\.venv\Scripts\python.exe" -m pip install --no-cache-dir "websockets>=12,<16" "textual>=0.60,<2" "rich>=13,<15" "bcrypt>=4,<6" "telethon>=1.45,<2"
 if errorlevel 1 exit /b 1
+(
+  echo @echo off
+  echo "%APP_DIR%\.venv\Scripts\python.exe" "%APP_DIR%\client.py" %%*
+) > "%APP_DIR%\friends-chat.cmd"
+if errorlevel 1 exit /b 1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; try { $dir = Join-Path $env:USERPROFILE '.friends-chat'; $path = [Environment]::GetEnvironmentVariable('Path','User'); $entries = @($path -split ';' | Where-Object { $_ }); if (-not ($entries | Where-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -ieq $dir.TrimEnd('\') })) { [Environment]::SetEnvironmentVariable('Path', (($entries + $dir) -join ';'), 'User') }; exit 0 } catch { exit 1 }"
+if errorlevel 1 (
+  echo Could not add Friends Chat to PATH automatically.
+  echo You can still start it with: "%APP_DIR%\friends-chat.cmd"
+) else (
+  echo Quick command created. Reopen PowerShell and type: friends-chat
+)
 if not "%SERVER_URL%"=="" (
   "%APP_DIR%\.venv\Scripts\python.exe" "%APP_DIR%\client.py" --server "%SERVER_URL%"
 ) else (

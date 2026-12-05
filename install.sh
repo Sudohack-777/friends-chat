@@ -48,6 +48,15 @@ else
   "$APP_DIR/.venv/bin/python" -m pip install 'websockets>=12,<16' 'textual>=0.60,<2' 'rich>=13,<15' 'bcrypt>=4,<6' 'telethon>=1.45,<2'
 fi
 
+cat > "$APP_DIR/friends-chat" <<EOF
+#!/usr/bin/env sh
+exec "$APP_DIR/.venv/bin/python" "$APP_DIR/client.py" "\$@"
+EOF
+chmod 700 "$APP_DIR/friends-chat"
+if [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -w "$PREFIX/bin" ]; then
+  ln -sf "$APP_DIR/friends-chat" "$PREFIX/bin/friends-chat"
+fi
+
 if [ -n "$SERVER_URL" ]; then
   exec "$APP_DIR/.venv/bin/python" "$APP_DIR/client.py" --server "$SERVER_URL"
 fi
