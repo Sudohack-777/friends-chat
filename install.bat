@@ -29,7 +29,7 @@ if exist "%~dp0client.py" (
 
 if not exist "%APP_DIR%\.venv\Scripts\python.exe" py -3 -m venv "%APP_DIR%\.venv"
 if errorlevel 1 exit /b 1
-"%APP_DIR%\.venv\Scripts\python.exe" -m pip install "websockets>=12,<16" "textual>=0.60,<2" "rich>=13,<15" "bcrypt>=4,<6" "telethon>=1.45,<2"
+"%APP_DIR%\.venv\Scripts\python.exe" -m pip install --no-cache-dir "websockets>=12,<16" "textual>=0.60,<2" "rich>=13,<15" "bcrypt>=4,<6" "telethon>=1.45,<2"
 if errorlevel 1 exit /b 1
 if not "%SERVER_URL%"=="" (
   "%APP_DIR%\.venv\Scripts\python.exe" "%APP_DIR%\client.py" --server "%SERVER_URL%"
