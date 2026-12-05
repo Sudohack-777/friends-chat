@@ -73,6 +73,15 @@ def telegram_accounts(config):
     return config.setdefault("telegram_accounts", {})
 
 
+def describe_telegram_error(exc):
+    seconds = getattr(exc, "seconds", None)
+    if type(exc).__name__ == "FloodWaitError" and isinstance(seconds, int) and seconds > 0:
+        minutes, remaining_seconds = divmod(seconds, 60)
+        wait = f"{minutes} мин. {remaining_seconds} сек." if minutes else f"{seconds} сек."
+        return f"Telegram временно ограничил запросы. Подожди {wait}, не повторяй запрос до окончания паузы."
+    return type(exc).__name__
+
+
 async def telegram_login():
     try:
         from telethon import TelegramClient
@@ -378,7 +387,7 @@ class MessengerApp(App):
                     "source": "telegram",
                 })
         except Exception as exc:
-            raise RuntimeError(f"Не удалось открыть Telegram-чат: {type(exc).__name__}") from exc
+            raise RuntimeError(f"Не удалось открыть Telegram-чат: {describe_telegram_error(exc)}") from exc
         self.active_username = None
         self.active_telegram_peer = peer
         self.active_telegram_chat_id = entity.id
@@ -394,7 +403,10 @@ class MessengerApp(App):
 
     async def on_telegram_incoming_event(self, event: TelegramIncomingEvent):
         if self.active_telegram_chat_id == event.chat_id:
-            await self.show_personal_telegram_history(self.active_telegram_peer)
+            try:
+                await self.show_personal_telegram_history(self.active_telegram_peer)
+            except RuntimeError as exc:
+                self.notify(str(exc), severity="error")
         else:
             excerpt = event.body.replace("\n", " ")[:72]
             self.notify(f"✈ Telegram {event.peer}: {excerpt}")
@@ -524,7 +536,7 @@ class MessengerApp(App):
                     try:
                         await self.telegram_client.send_message(target, values[1])
                     except Exception as exc:
-                        raise RuntimeError(f"Telegram не отправил сообщение: {type(exc).__name__}") from exc
+                        raise RuntimeError(f"Telegram не отправил сообщение: {describe_telegram_error(exc)}") from exc
                     self.notify(f"✈ Отправлено в Telegram: {values[0]}")
                 await self.show_personal_telegram_history(values[0])
             else:
